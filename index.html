@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+    <title>ZCode P2P 打洞实测 (Phase 0)</title>
+    <style>
+      :root {
+        --bg: #0f1115;
+        --card: #171a21;
+        --border: #262b36;
+        --text: #e6e8ee;
+        --muted: #8b93a7;
+        --accent: #4f8cff;
+        --ok: #22c55e;
+        --warn: #f59e0b;
+        --err: #ef4444;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 16px;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .wrap { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+      h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
+      .badge {
+        font-size: 12px; padding: 2px 8px; border-radius: 999px;
+        background: #232836; color: var(--muted); font-weight: 500;
+      }
+      .badge.ok { background: rgba(34, 197, 94, 0.16); color: var(--ok); }
+      .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--warn); }
+      .badge.err { background: rgba(239, 68, 68, 0.16); color: var(--err); }
+      .card {
+        background: var(--card); border: 1px solid var(--border);
+        border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+      }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      button {
+        appearance: none; border: 1px solid var(--border); background: #222733; color: var(--text);
+        padding: 9px 14px; border-radius: 8px; font-size: 14px; font-weight: 500; cursor: pointer;
+      }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      textarea, input {
+        width: 100%; background: #101319; color: var(--text); border: 1px solid var(--border);
+        border-radius: 8px; padding: 9px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+      textarea { min-height: 68px; resize: vertical; }
+      .kv { display: grid; grid-template-columns: 96px 1fr; gap: 4px 8px; font-size: 12px; }
+      .kv .k { color: var(--muted); }
+      .kv .v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+      #log {
+        background: #0b0d11; border: 1px solid var(--border); border-radius: 8px;
+        padding: 10px; max-height: 240px; overflow-y: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+        white-space: pre-wrap; word-break: break-word;
+      }
+      .muted { color: var(--muted); font-size: 12px; }
+      details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>
+        ZCode P2P 打洞实测
+        <span id="stateBadge" class="badge">未连接</span>
+      </h1>
+
+      <div class="card">
+        <div class="muted">
+          请先<strong>关闭手机 Wi-Fi 和 Tailscale</strong>，仅用 <strong>5G 蜂窝网络</strong>测试，以确保走的是真实公网 NAT 打洞。
+        </div>
+        <div class="kv">
+          <div class="k">ICE 状态</div><div class="v" id="iceState">-</div>
+          <div class="k">连接路径</div><div class="v" id="candPair">等待建连...</div>
+          <div class="k">信令模式</div><div class="v" id="sigMode">-</div>
+        </div>
+        <div class="row">
+          <button id="btnAutoConnect" class="primary">自动加密信令连接</button>
+          <button id="btnDisconnect" disabled>断开</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="font-weight: 600;">通道能力验证（对应 ZCode 需求）</div>
+        <div class="row">
+          <button id="btnPing" disabled>测 RTT 延迟 (10次)</button>
+          <button id="btnBig" disabled>测 1 MiB 分片双向传输</button>
+        </div>
+        <div class="row">
+          <input id="msgInput" placeholder="输入任意测试文本发给 Mac..." disabled />
+          <button id="btnSend" disabled>发送</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <details id="manualBox">
+          <summary>手动复制粘贴 SDP（零外部信令兜底模式）</summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+            <div class="muted">1. 把 Mac 终端打印的 Offer 码贴在这里，点「生成 Answer」：</div>
+            <textarea id="offerInput" placeholder="粘贴 Mac 的 Offer 码..."></textarea>
+            <div class="row">
+              <button id="btnManualOffer">接受 Offer 并生成 Answer</button>
+            </div>
+            <div class="muted">2. 复制下面生成的 Answer 码，粘贴回 Mac 终端（或发给飞书机器人）：</div>
+            <textarea id="answerOutput" readonly placeholder="生成后自动出现在这里..."></textarea>
+            <div class="row">
+              <button id="btnCopyAnswer" disabled>复制 Answer 码</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-weight:600;">实时日志</span>
+          <button id="btnClearLog" style="padding:4px 8px;font-size:12px;">清空</button>
+        </div>
+        <div id="log"></div>
+      </div>
+    </div>
+
+    <script>
+      const STUN_SERVERS = [
+        { urls: "stun:stun.chat.bilibili.com:3478" },
+        { urls: "stun:stun.cloudflare.com:3478" },
+        { urls: "stun:stun.l.google.com:19302" },
+      ];
+      const CHUNK_SIZE = 16 * 1024;
+
+      const $ = (id) => document.getElementById(id);
+      let pc = null;
+      let dc = null;
+      let nextMsgId = 1;
+      const rxChunks = new Map();
+      const pendingPings = new Map();
+      let pendingBig = null;
+
+      function log(msg) {
+        const ts = new Date().toTimeString().slice(0, 8);
+        const el = $("log");
+        el.textContent += `[${ts}] ${msg}\n`;
+        el.scrollTop = el.scrollHeight;
+      }
+
+      function setBadge(text, cls = "") {
+        const b = $("stateBadge");
+        b.textContent = text;
+        b.className = "badge" + (cls ? " " + cls : "");
+      }
+
+      function setConnectedUi(connected) {
+        $("btnDisconnect").disabled = !pc;
+        $("btnPing").disabled = !connected;
+        $("btnBig").disabled = !connected;
+        $("msgInput").disabled = !connected;
+        $("btnSend").disabled = !connected;
+      }
+
+      function b64uEncode(bytes) {
+        let s = "";
+        for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+        return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+
+      function b64uDecode(str) {
+        const pad = str.length % 4 === 0 ? "" : "=".repeat(4 - (str.length % 4));
+        const bin = atob(str.replace(/-/g, "+").replace(/_/g, "/") + pad);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      async function importAesKey(keyB64u) {
+        return crypto.subtle.importKey("raw", b64uDecode(keyB64u), "AES-GCM", false, [
+          "encrypt",
+          "decrypt",
+        ]);
+      }
+
+      async function encryptText(key, text) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const data = new TextEncoder().encode(text);
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data));
+        const out = new Uint8Array(iv.length + ct.length);
+        out.set(iv, 0);
+        out.set(ct, iv.length);
+        return b64uEncode(out);
+      }
+
+      async function decryptText(key, token) {
+        const raw = b64uDecode(token.trim());
+        const iv = raw.slice(0, 12);
+        const ct = raw.slice(12);
+        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+        return new TextDecoder().decode(pt);
+      }
+
+      async function sha256Hex(uint8) {
+        const hash = await crypto.subtle.digest("SHA-256", uint8);
+        return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+
+      function parseHashParams() {
+        const raw = window.location.hash.replace(/^#/, "");
+        const p = new URLSearchParams(raw);
+        return {
+          s: p.get("s") || "",
+          k: p.get("k") || "",
+          sig: p.get("sig") || "",
+          offer: p.get("offer") || "",
+        };
+      }
+
+      function isPrivateOrTailscaleCandidate(line) {
+        const m = line.match(/candidate:\S+\s+\d+\s+\S+\s+\d+\s+(\S+)\s+(\d+)\s+typ\s+(\S+)/);
+        if (!m) return false;
+        const ip = m[1];
+        const typ = m[3];
+        if (typ === "host") return true;
+        if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(ip)) return true;
+        return false;
+      }
+
+      function filterSdpForStrictNat(sdp) {
+        const kept = [];
+        let stripped = 0;
+        for (const line of sdp.split(/\r?\n/)) {
+          if (line.startsWith("a=candidate:") && isPrivateOrTailscaleCandidate(line)) {
+            stripped++;
+            continue;
+          }
+          kept.push(line);
+        }
+        if (stripped > 0) log(`已过滤 ${stripped} 条本地/Tailscale host candidate，仅保留公网反射地址`);
+        return kept.join("\r\n");
+      }
+
+      async function waitForIceGathering(peer, timeoutMs = 4500) {
+        if (peer.iceGatheringState === "complete") return;
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, timeoutMs);
+          const onChange = () => {
+            if (peer.iceGatheringState === "complete") {
+              clearTimeout(timer);
+              peer.removeEventListener("icegatheringstatechange", onChange);
+              resolve();
+            }
+          };
+          peer.addEventListener("icegatheringstatechange", onChange);
+        });
+      }
+
+      async function inspectSelectedPair(peer) {
+        try {
+          const stats = await peer.getStats();
+          let activePair = null;
+          const cands = new Map();
+          stats.forEach((r) => {
+            if (r.type === "local-candidate" || r.type === "remote-candidate") cands.set(r.id, r);
+            if (r.type === "transport" && r.selectedCandidatePairId) {
+              activePair = stats.get(r.selectedCandidatePairId);
+            }
+          });
+          if (!activePair) {
+            stats.forEach((r) => {
+              if (r.type === "candidate-pair" && (r.selected || r.nominated) && r.state === "succeeded") {
+                activePair = r;
+              }
+            });
+          }
+          if (!activePair) return;
+          const loc = cands.get(activePair.localCandidateId);
+          const rem = cands.get(activePair.remoteCandidateId);
+          const locStr = loc ? `${loc.candidateType} ${loc.address || loc.ip}:${loc.port}` : "?";
+          const remStr = rem ? `${rem.candidateType} ${rem.address || rem.ip}:${rem.port}` : "?";
+          const txt = `手机(${locStr}) <-> Mac(${remStr})`;
+          $("candPair").textContent = txt;
+          log(`选定 ICE 路径: ${txt}`);
+        } catch (err) {
+          log(`读取 ICE stats 失败: ${err.message}`);
+        }
+      }
+
+      function sendChunkedJson(obj) {
+        if (!dc || dc.readyState !== "open") throw new Error("DataChannel 未打开");
+        const bytes = new TextEncoder().encode(JSON.stringify(obj));
+        const msgId = nextMsgId++;
+        const total = Math.max(1, Math.ceil(bytes.length / CHUNK_SIZE));
+        for (let i = 0; i < total; i++) {
+          const slice = bytes.subarray(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+          const frame = new Uint8Array(12 + slice.length);
+          const view = new DataView(frame.buffer);
+          view.setUint32(0, msgId);
+          view.setUint32(4, i);
+          view.setUint32(8, total);
+          frame.set(slice, 12);
+          dc.send(frame);
+        }
+        return { msgId, total, bytes: bytes.length };
+      }
+
+      async function handleIncomingBinary(buf) {
+        const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(await buf.arrayBuffer());
+        if (bytes.length < 12) return;
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const msgId = view.getUint32(0);
+        const index = view.getUint32(4);
+        const total = view.getUint32(8);
+        const payload = bytes.subarray(12);
+
+        let entry = rxChunks.get(msgId);
+        if (!entry) {
+          entry = { total, received: 0, parts: new Array(total), byteLength: 0 };
+          rxChunks.set(msgId, entry);
+        }
+        if (!entry.parts[index]) {
+          entry.parts[index] = payload;
+          entry.received++;
+          entry.byteLength += payload.length;
+        }
+        if (entry.received < entry.total) return;
+        rxChunks.delete(msgId);
+
+        const full = new Uint8Array(entry.byteLength);
+        let offset = 0;
+        for (const p of entry.parts) {
+          full.set(p, offset);
+          offset += p.length;
+        }
+        const msg = JSON.parse(new TextDecoder().decode(full));
+        await handleAppMessage(msg);
+      }
+
+      async function handleAppMessage(msg) {
+        if (msg.type === "pong") {
+          const started = pendingPings.get(msg.id);
+          if (started !== undefined) {
+            pendingPings.delete(msg.id);
+            const rtt = Math.round(performance.now() - started);
+            if (window.__pingResolver) window.__pingResolver(rtt);
+          }
+          return;
+        }
+        if (msg.type === "echo") {
+          log(`收到 Mac 回复: ${msg.text}`);
+          return;
+        }
+        if (msg.type === "big-echo") {
+          const decoded = b64uDecode(msg.data);
+          const actualSha = await sha256Hex(decoded);
+          const elapsed = Math.round(performance.now() - (pendingBig?.started || performance.now()));
+          const ok = actualSha === msg.sha256 && msg.echoedUploadShaOk;
+          const mbps = ((decoded.length * 2) / (1024 * 1024) / Math.max(0.001, elapsed / 1000)).toFixed(2);
+          log(
+            `1 MiB 双向分片测试${ok ? "成功 ✅" : "校验失败 ❌"}: 来回总计 2 MiB，耗时 ${elapsed}ms，约 ${mbps} MiB/s (SHA256=${actualSha.slice(0, 12)}...)`,
+          );
+          $("btnBig").disabled = false;
+          pendingBig = null;
+          return;
+        }
+      }
+
+      function teardown() {
+        if (dc) { try { dc.close(); } catch {} dc = null; }
+        if (pc) { try { pc.close(); } catch {} pc = null; }
+        rxChunks.clear();
+        setBadge("已断开");
+        $("iceState").textContent = "closed";
+        setConnectedUi(false);
+      }
+
+      async function acceptOfferAndCreateAnswer(offerSdp, strictNat = true) {
+        teardown();
+        pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
+        $("btnDisconnect").disabled = false;
+        setBadge("ICE 握手中...", "warn");
+
+        pc.oniceconnectionstatechange = () => {
+          $("iceState").textContent = pc.iceConnectionState;
+          log(`ICE 状态变更 -> ${pc.iceConnectionState}`);
+          if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+            inspectSelectedPair(pc);
+          } else if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") {
+            setBadge(`ICE ${pc.iceConnectionState}`, "err");
+          }
+        };
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            log(`本端 candidate: ${e.candidate.type || "?"} ${e.candidate.address || ""} ${e.candidate.candidate.slice(0, 72)}`);
+          }
+        };
+
+        pc.ondatachannel = (ev) => {
+          dc = ev.channel;
+          dc.binaryType = "arraybuffer";
+          dc.onopen = () => {
+            log("DataChannel 已打开! P2P 打洞直连成功 ✅");
+            setBadge("P2P 已直连", "ok");
+            setConnectedUi(true);
+            inspectSelectedPair(pc);
+          };
+          dc.onclose = () => {
+            log("DataChannel 已关闭");
+            setBadge("通道关闭", "warn");
+            setConnectedUi(false);
+          };
+          dc.onerror = (err) => log(`DataChannel 错误: ${err.message || err}`);
+          dc.onmessage = (m) => {
+            if (typeof m.data === "string") {
+              try { void handleAppMessage(JSON.parse(m.data)); } catch {}
+            } else {
+              void handleIncomingBinary(m.data);
+            }
+          };
+        };
+
+        await pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        log("正在收集手机 5G STUN candidates...");
+        await waitForIceGathering(pc, 4500);
+        let finalSdp = pc.localDescription.sdp;
+        if (strictNat) finalSdp = filterSdpForStrictNat(finalSdp);
+        return finalSdp;
+      }
+
+      function mqttEncodeVarLen(n) {
+        const out = [];
+        do {
+          let b = n % 128;
+          n = Math.floor(n / 128);
+          if (n > 0) b |= 0x80;
+          out.push(b);
+        } while (n > 0);
+        return out;
+      }
+
+      function mqttEncodeStr(str) {
+        const b = new TextEncoder().encode(str);
+        return [(b.length >> 8) & 0xff, b.length & 0xff, ...b];
+      }
+
+      function createMqttWssClient(url) {
+        return new Promise((resolve, reject) => {
+          const ws = new WebSocket(url, ["mqtt"]);
+          ws.binaryType = "arraybuffer";
+          const listeners = new Map();
+          const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("EMQX WSS 连接超时")); }, 8000);
+          let connected = false;
+          let pktId = 1;
+
+          function sendPacket(typeByte, body) {
+            const len = mqttEncodeVarLen(body.length);
+            const pkt = new Uint8Array(1 + len.length + body.length);
+            pkt[0] = typeByte;
+            pkt.set(len, 1);
+            pkt.set(body, 1 + len.length);
+            ws.send(pkt);
+          }
+
+          ws.onopen = () => {
+            const cid = "zp-" + Math.random().toString(36).slice(2, 10);
+            const body = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x3c, ...mqttEncodeStr(cid)];
+            sendPacket(0x10, body);
+          };
+
+          ws.onerror = () => {
+            if (!connected) { clearTimeout(timer); reject(new Error("EMQX WSS 连接错误")); }
+          };
+
+          ws.onmessage = (ev) => {
+            const buf = new Uint8Array(ev.data);
+            let off = 0;
+            while (off < buf.length) {
+              const header = buf[off++];
+              let mult = 1, remLen = 0, byte = 0;
+              do {
+                if (off >= buf.length) return;
+                byte = buf[off++];
+                remLen += (byte & 0x7f) * mult;
+                mult *= 128;
+              } while ((byte & 0x80) !== 0);
+              const start = off;
+              const end = start + remLen;
+              off = end;
+              const ptype = header >> 4;
+              if (ptype === 2 && !connected) {
+                clearTimeout(timer);
+                if (buf[start + 1] !== 0) {
+                  reject(new Error(`MQTT CONNACK 拒绝: ${buf[start + 1]}`));
+                  return;
+                }
+                connected = true;
+                resolve({
+                  subscribe(topic, cb) {
+                    listeners.set(topic, cb);
+                    const id = pktId++;
+                    sendPacket(0x82, [(id >> 8) & 0xff, id & 0xff, ...mqttEncodeStr(topic), 0x00]);
+                  },
+                  publish(topic, text, retain = false) {
+                    const payload = new TextEncoder().encode(text);
+                    sendPacket(0x30 | (retain ? 1 : 0), [...mqttEncodeStr(topic), ...payload]);
+                  },
+                  close() { try { ws.close(); } catch {} },
+                });
+              } else if (ptype === 3) {
+                const qos = (header >> 1) & 0x03;
+                const tLen = (buf[start] << 8) | buf[start + 1];
+                const topic = new TextDecoder().decode(buf.subarray(start + 2, start + 2 + tLen));
+                const pStart = start + 2 + tLen + (qos > 0 ? 2 : 0);
+                const payload = new TextDecoder().decode(buf.subarray(pStart, end));
+                const cb = listeners.get(topic);
+                if (cb) cb(payload);
+              }
+            }
+          };
+        });
+      }
+
+      async function sigGet(sigBase, id) {
+        if (sigBase.includes("ntfy.sh")) {
+          const res = await fetch(`${sigBase.replace(/\/$/, "")}/${id}/json?poll=1&since=all`);
+          if (!res.ok) return null;
+          const text = (await res.text()).trim();
+          if (!text) return null;
+          const lines = text.split("\n").map((l) => JSON.parse(l)).filter((e) => e.event === "message");
+          return lines.length ? lines[lines.length - 1].message : null;
+        }
+        const res = await fetch(`${sigBase.replace(/\/$/, "")}/api/signal/${id}`);
+        if (!res.ok) return null;
+        return await res.text();
+      }
+
+      async function sigPost(sigBase, id, body) {
+        const url = sigBase.includes("ntfy.sh")
+          ? `${sigBase.replace(/\/$/, "")}/${id}`
+          : `${sigBase.replace(/\/$/, "")}/api/signal/${id}`;
+        const res = await fetch(url, { method: "POST", body });
+        if (!res.ok) throw new Error(`信令提交失败 HTTP ${res.status}`);
+      }
+
+      async function runAutoConnect() {
+        const params = parseHashParams();
+        if (params.offer) {
+          const offerSdp = new TextDecoder().decode(b64uDecode(params.offer));
+          $("offerInput").value = params.offer;
+          $("manualBox").open = true;
+          const answerSdp = await acceptOfferAndCreateAnswer(offerSdp);
+          const encoded = b64uEncode(new TextEncoder().encode(answerSdp));
+          $("answerOutput").value = encoded;
+          $("btnCopyAnswer").disabled = false;
+          log("已从 URL #offer 生成 Answer，请复制回 Mac 终端完成握手。");
+          return;
+        }
+        if (!params.s || !params.k) {
+          log("URL 缺少 #s=...&k=... 参数。请从 Mac 终端复制完整测试链接，或展开下方手动模式。");
+          $("manualBox").open = true;
+          return;
+        }
+        const sigBase = params.sig || window.location.origin;
+        const aesKey = await importAesKey(params.k);
+
+        if (sigBase === "emqx" || sigBase.startsWith("wss://")) {
+          const mqttUrl = sigBase === "emqx" ? "wss://broker.emqx.io:8084/mqtt" : sigBase;
+          $("sigMode").textContent = `加密 EMQX WSS (${mqttUrl})`;
+          log(`正在连接加密信令通道 ${mqttUrl} ...`);
+          const mqtt = await createMqttWssClient(mqttUrl);
+          const offerTopic = `zcode-p2p/${params.s}/offer`;
+          const answerTopic = `zcode-p2p/${params.s}/answer`;
+          const encOffer = await new Promise((resolve, reject) => {
+            const t = setTimeout(() => reject(new Error("等待 Mac Offer 超时（15秒），请确认 Mac 端脚本正在运行")), 15000);
+            mqtt.subscribe(offerTopic, (payload) => {
+              if (!payload) return;
+              clearTimeout(t);
+              resolve(payload);
+            });
+          });
+          const offerSdp = await decryptText(aesKey, encOffer);
+          log("解密 Offer 成功，开始生成手机端 Answer...");
+          const answerSdp = await acceptOfferAndCreateAnswer(offerSdp);
+          const encAnswer = await encryptText(aesKey, answerSdp);
+          mqtt.publish(answerTopic, encAnswer, false);
+          log("加密 Answer 已发送，关闭信令通道，等待双方 UDP 打洞直连...");
+          setTimeout(() => mqtt.close(), 1500);
+          return;
+        }
+
+        $("sigMode").textContent = `加密自动信令 (${sigBase})`;
+        log(`正在从信令端点拉取加密 Offer (${sigBase})...`);
+        const encOffer = await sigGet(sigBase, `${params.s}-offer`);
+        if (!encOffer) {
+          setBadge("未找到 Offer", "err");
+          log("未读取到 Mac 的 Offer（可能已过期，请在 Mac 重启脚本后刷新本页）。");
+          return;
+        }
+        const offerSdp = await decryptText(aesKey, encOffer);
+        log("解密 Offer 成功，开始生成手机端 Answer...");
+        const answerSdp = await acceptOfferAndCreateAnswer(offerSdp);
+        const encAnswer = await encryptText(aesKey, answerSdp);
+        await sigPost(sigBase, `${params.s}-answer`, encAnswer);
+        log("加密 Answer 已回传，等待双方 UDP 打洞连通...");
+      }
+
+      $("btnAutoConnect").onclick = () => {
+        runAutoConnect().catch((e) => {
+          setBadge("失败", "err");
+          log(`错误: ${e.message}`);
+        });
+      };
+
+      $("btnDisconnect").onclick = () => teardown();
+      $("btnClearLog").onclick = () => { $("log").textContent = ""; };
+
+      $("btnManualOffer").onclick = async () => {
+        try {
+          const raw = $("offerInput").value.trim();
+          if (!raw) return;
+          const offerSdp = new TextDecoder().decode(b64uDecode(raw));
+          const answerSdp = await acceptOfferAndCreateAnswer(offerSdp);
+          const encoded = b64uEncode(new TextEncoder().encode(answerSdp));
+          $("answerOutput").value = encoded;
+          $("btnCopyAnswer").disabled = false;
+          log("已生成 Answer 码，请点击「复制 Answer 码」并贴回 Mac 终端。");
+        } catch (e) {
+          log(`手动握手失败: ${e.message}`);
+        }
+      };
+
+      $("btnCopyAnswer").onclick = async () => {
+        await navigator.clipboard.writeText($("answerOutput").value);
+        log("已复制 Answer 码到剪贴板。");
+      };
+
+      $("btnPing").onclick = async () => {
+        $("btnPing").disabled = true;
+        const samples = [];
+        try {
+          for (let i = 1; i <= 10; i++) {
+            const id = `p-${Date.now()}-${i}`;
+            pendingPings.set(id, performance.now());
+            const rtt = await new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error("ping timeout")), 5000);
+              window.__pingResolver = (v) => { clearTimeout(t); resolve(v); };
+              sendChunkedJson({ type: "ping", id });
+            });
+            samples.push(rtt);
+          }
+          const min = Math.min(...samples);
+          const max = Math.max(...samples);
+          const avg = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+          log(`Ping 10次完成: min=${min}ms, avg=${avg}ms, max=${max}ms [${samples.join(", ")}]`);
+        } catch (e) {
+          log(`Ping 失败: ${e.message}`);
+        } finally {
+          $("btnPing").disabled = !dc || dc.readyState !== "open";
+        }
+      };
+
+      $("btnBig").onclick = async () => {
+        $("btnBig").disabled = true;
+        try {
+          const size = 1024 * 1024; // 1 MiB
+          const bytes = new Uint8Array(size);
+          for (let off = 0; off < size; off += 65536) {
+            crypto.getRandomValues(bytes.subarray(off, off + 65536));
+          }
+          const sha = await sha256Hex(bytes);
+          pendingBig = { started: performance.now(), sha };
+          const info = sendChunkedJson({ type: "big", sha256: sha, data: b64uEncode(bytes) });
+          log(`已分 ${info.total} 片发送 1 MiB 数据（编码后 ${(info.bytes / 1024).toFixed(0)} KiB），等待 Mac 校验并回传 1 MiB...`);
+        } catch (e) {
+          log(`1 MiB 测试失败: ${e.message}`);
+          $("btnBig").disabled = false;
+        }
+      };
+
+      $("btnSend").onclick = () => {
+        const text = $("msgInput").value.trim();
+        if (!text) return;
+        sendChunkedJson({ type: "echo", text });
+        log(`发给 Mac: ${text}`);
+        $("msgInput").value = "";
+      };
+
+      document.addEventListener("visibilitychange", () => {
+        log(`页面可见性变化: ${document.visibilityState} (ICE=${pc?.iceConnectionState || "none"}, DC=${dc?.readyState || "none"})`);
+      });
+
+      // 自动识别 URL hash
+      const initParams = parseHashParams();
+      if (initParams.s && initParams.k) {
+        $("sigMode").textContent = `加密自动信令 (${initParams.sig || window.location.origin})`;
+        runAutoConnect().catch((e) => {
+          setBadge("失败", "err");
+          log(`自动连接错误: ${e.message}`);
+        });
+      } else if (initParams.offer) {
+        $("sigMode").textContent = "URL Offer + 手动回传 Answer";
+        runAutoConnect().catch((e) => log(`错误: ${e.message}`));
+      } else {
+        $("sigMode").textContent = "待启动 / 手动模式";
+      }
+    </script>
+  </body>
+</html>
