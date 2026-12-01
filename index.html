@@ -573,15 +573,27 @@
           $("sigMode").textContent = `加密 EMQX WSS (${mqttUrl})`;
           log(`正在连接加密信令通道 ${mqttUrl} ...`);
           const mqtt = await createMqttWssClient(mqttUrl);
+          const readyTopic = `zcode-p2p/${params.s}/ready`;
           const offerTopic = `zcode-p2p/${params.s}/offer`;
           const answerTopic = `zcode-p2p/${params.s}/answer`;
           const encOffer = await new Promise((resolve, reject) => {
-            const t = setTimeout(() => reject(new Error("等待 Mac Offer 超时（15秒），请确认 Mac 端脚本正在运行")), 15000);
+            let done = false;
+            const retryTimer = setInterval(() => {
+              if (!done) mqtt.publish(readyTopic, "1", false);
+            }, 1500);
+            const t = setTimeout(() => {
+              done = true;
+              clearInterval(retryTimer);
+              reject(new Error("等待 Mac Offer 超时（15秒），请确认 Mac 端脚本正在运行"));
+            }, 15000);
             mqtt.subscribe(offerTopic, (payload) => {
-              if (!payload) return;
+              if (!payload || done) return;
+              done = true;
               clearTimeout(t);
+              clearInterval(retryTimer);
               resolve(payload);
             });
+            setTimeout(() => { if (!done) mqtt.publish(readyTopic, "1", false); }, 250);
           });
           const offerSdp = await decryptText(aesKey, encOffer);
           log("解密 Offer 成功，开始生成手机端 Answer...");
