@@ -1,0 +1,14 @@
+index.html
+  h_2d1df3788b10d1 576,580-588,590-591,593,596
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b32455da5f89dcfb85146c01fe18a6394fe70fe3",
+  "prompts": {},
+  "humans": {
+    "h_2d1df3788b10d1": {
+      "author": "luke.li <luke.li@nio.com>"
+    }
+  }
+}
